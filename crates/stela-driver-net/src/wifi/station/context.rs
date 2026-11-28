@@ -93,6 +93,35 @@ fn effective(beacon: &Bss, response: &AssociationResponse) -> Result<Vec<u8>, Er
     Ok(out)
 }
 
+static REJECTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static REJECT_WORDS: [core::sync::atomic::AtomicU32; 4] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 4];
+
+/// Why the last association response was refused for want of a current
+/// beacon: it is otherwise dropped as a stray frame.
+fn record_reject(flags: u32, status: u32, aid: u32, beacon_channel: u32, join_channel: u32) {
+    use core::sync::atomic::Ordering::Relaxed;
+    REJECTS.fetch_add(1, Relaxed);
+    REJECT_WORDS[0].store(flags, Relaxed);
+    REJECT_WORDS[1].store(status, Relaxed);
+    REJECT_WORDS[2].store(aid, Relaxed);
+    REJECT_WORDS[3].store(beacon_channel | (join_channel << 16), Relaxed);
+}
+
+pub fn last_reject() -> alloc::string::String {
+    use core::sync::atomic::Ordering::Relaxed;
+    let words = REJECT_WORDS.each_ref().map(|w| w.load(Relaxed));
+    alloc::format!(
+        "assoc response refused {}x: flags 0b{:06b} (kind, answers_for, channel, interval, aid, status), status {}, aid {}, beacon channel {}, join channel {}",
+        REJECTS.load(Relaxed),
+        words[0],
+        words[1],
+        words[2],
+        words[3] & 0xffff,
+        words[3] >> 16
+    )
+}
+
 impl AssociationContext {
     pub(super) fn build(
         ticket: Ticket,
@@ -113,13 +142,20 @@ impl AssociationContext {
             .request
             .modern()
             .ok_or(Error::Unsupported("missing modern selection"))?;
-        if beacon.kind != Kind::Beacon
-            || !beacon.answers_for(join.bssid)
-            || beacon.channel != join.channel
-            || beacon.beacon_interval == 0
-            || response.aid == 0
-            || response.status != 0
-        {
+        let flags = u32::from(beacon.kind != Kind::Beacon)
+            | u32::from(!beacon.answers_for(join.bssid)) << 1
+            | u32::from(beacon.channel != join.channel) << 2
+            | u32::from(beacon.beacon_interval == 0) << 3
+            | u32::from(response.aid == 0) << 4
+            | u32::from(response.status != 0) << 5;
+        if flags != 0 {
+            record_reject(
+                flags,
+                response.status as u32,
+                response.aid as u32,
+                beacon.channel.number as u32,
+                join.channel.number as u32,
+            );
             return Err(Error::Unsupported(
                 "current beacon/channel/timing/AID required",
             ));

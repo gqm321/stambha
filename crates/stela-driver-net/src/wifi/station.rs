@@ -28,7 +28,7 @@ pub mod external;
 pub mod monitor;
 pub mod multi_link;
 mod sequence;
-pub use context::{AssociationContext, NativeBssObservation};
+pub use context::{AssociationContext, NativeBssObservation, last_reject};
 use multi_link::Affiliation;
 pub mod ba;
 pub mod data;
