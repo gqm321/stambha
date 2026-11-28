@@ -655,9 +655,48 @@ pub fn check_peer(frame: &Mpdu, local: Mac, bssid: Mac) -> Result<(), Error> {
         || header.transmitter != Some(bssid)
         || frame.bytes()[16..22] != bssid.0
     {
+        record_mismatch(header.control, local, bssid, header.receiver, header.transmitter, &frame.bytes()[16..22]);
         return Err(Error::WrongPeer);
     }
     Ok(())
+}
+
+static MISMATCHES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static MISMATCH_CONTROL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static MISMATCH_RECEIVER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static MISMATCH_TRANSMITTER: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+static MISMATCH_THIRD: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+fn pack(mac: &[u8]) -> u64 {
+    mac.iter().fold(0, |packed, byte| packed << 8 | u64::from(*byte))
+}
+
+/// Keeps how the latest refused management frame's addresses differ from the
+/// ones expected, as XORs so that no address is recorded.
+fn record_mismatch(control: u16, local: Mac, bssid: Mac, receiver: Mac, transmitter: Option<Mac>, third: &[u8]) {
+    use core::sync::atomic::Ordering::Relaxed;
+    MISMATCHES.fetch_add(1, Relaxed);
+    MISMATCH_CONTROL.store(u32::from(control), Relaxed);
+    MISMATCH_RECEIVER.store(pack(&receiver.0) ^ pack(&local.0), Relaxed);
+    MISMATCH_TRANSMITTER.store(
+        transmitter.map_or(u64::MAX, |transmitter| pack(&transmitter.0) ^ pack(&bssid.0)),
+        Relaxed,
+    );
+    MISMATCH_THIRD.store(pack(third) ^ pack(&bssid.0), Relaxed);
+}
+
+/// The latest refused frame's frame control and address differences, for a
+/// diagnostic line.
+pub fn last_mismatch() -> alloc::string::String {
+    use core::sync::atomic::Ordering::Relaxed;
+    alloc::format!(
+        "peer mismatches {}: control {:#06x}, receiver^local {:#x}, transmitter^bssid {:#x}, third^bssid {:#x}",
+        MISMATCHES.load(Relaxed),
+        MISMATCH_CONTROL.load(Relaxed),
+        MISMATCH_RECEIVER.load(Relaxed),
+        MISMATCH_TRANSMITTER.load(Relaxed),
+        MISMATCH_THIRD.load(Relaxed)
+    )
 }
 
 #[derive(Clone, Debug)]
