@@ -117,6 +117,13 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> Link for Mt7925<
     fn due_us(&self) -> Option<u64> {
         self.link.due_us()
     }
+    fn diagnostic(&mut self) -> Option<String> {
+        Some(format!(
+            "link phase {:?}, {} frames refused",
+            self.link.phase(),
+            self.link.rejected_frames()
+        ))
+    }
     fn transmit(&mut self, frame: &[u8]) -> Result<(), LinkError> {
         self.link.transmit(frame)
     }

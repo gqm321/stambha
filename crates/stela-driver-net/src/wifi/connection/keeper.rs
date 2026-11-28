@@ -647,9 +647,25 @@ pub struct Keeper<R: Radio> {
     /// last one given, so each change is given once.
     join: Option<crate::Join>,
     joined: Option<crate::Join>,
+    /// The keeper's state and the radio's stage at the last poll that
+    /// changed either, so each change is logged once.
+    traced: Option<(&'static str, Stage)>,
 }
 
 impl<R: Radio> Keeper<R> {
+    fn state_name(&self) -> &'static str {
+        match &self.state {
+            State::Waiting { .. } => "waiting",
+            State::Scanning(_) => "scanning",
+            State::Authenticating(_) => "authenticating",
+            State::Joining(_) => "joining",
+            State::Handshake { .. } => "handshake",
+            State::Connected { .. } => "connected",
+            State::Open => "open",
+            State::Leaving { .. } => "leaving",
+        }
+    }
+
     /// Keep `link` connected to `network`; `entropy` gives each handshake's
     /// SNonce.
     pub fn keep(link: R, network: Network, entropy: Arc<dyn Entropy>, clock: Clock) -> Self {
@@ -703,6 +719,7 @@ impl<R: Radio> Keeper<R> {
             slowest: None,
             join: None,
             joined: None,
+            traced: None,
         }
     }
 
@@ -967,6 +984,18 @@ impl<R: Radio> Keeper<R> {
         }
         let step = self.advance_step();
         self.timed(step, |keeper| keeper.advance(now));
+        let here = (self.state_name(), self.link.stage());
+        if self.traced != Some(here) {
+            self.traced = Some(here);
+            let link = self.link.diagnostic().unwrap_or_default();
+            self.fail(format!(
+                "{}: at {} ms keeper {}, radio {:?}; {link}",
+                R::NAME,
+                now / 1000,
+                here.0,
+                here.1
+            ));
+        }
     }
 
     fn advance(&mut self, now: u64) {
@@ -1239,6 +1268,13 @@ impl<R: Radio> Keeper<R> {
         let bss = bss.clone();
         drop(observed);
         self.fail(summary);
+        self.fail(format!(
+            "{}: joining a BSS on {:?} channel {}, signal {:?} dBm",
+            R::NAME,
+            bss.channel.band,
+            bss.channel.number,
+            bss.signal_dbm
+        ));
         // The rest of the attempt (SAE, association, the handshake) is the
         // chosen network's.
         self.network = self.candidates[index].0.clone();
@@ -2147,16 +2183,7 @@ impl<R: Radio> Link for Keeper<R> {
         }
     }
     fn diagnostic(&mut self) -> Option<String> {
-        let state = match &self.state {
-            State::Waiting { .. } => "waiting",
-            State::Scanning(_) => "scanning",
-            State::Authenticating(_) => "authenticating",
-            State::Joining(_) => "joining",
-            State::Handshake { .. } => "handshake",
-            State::Connected { .. } => "connected",
-            State::Open => "open",
-            State::Leaving { .. } => "leaving",
-        };
+        let state = self.state_name();
         let keeper = format!(
             "{} keeper {state}, radio {:?}, {} failed attempts",
             R::NAME,
