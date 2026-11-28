@@ -43,7 +43,11 @@ impl From<PolicyError> for LinkControlError {
 }
 impl core::fmt::Display for LinkControlError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "MT7925 managed link: {self:?}")
+        write!(
+            f,
+            "MT7925 managed link: {self:?}; {}",
+            crate::wifi::mediatek::mailbox::diag::summary()
+        )
     }
 }
 impl core::error::Error for LinkControlError {}
