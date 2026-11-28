@@ -264,7 +264,7 @@ impl<C: 'static> Hardware<C> {
             self.release_failed();
         }
         match self
-            .program(controller, installed, &prepared, address)
+            .program(controller, installed, &prepared, address, chip)
             .await
         {
             Ok(up) => Ok(up),
@@ -287,6 +287,7 @@ impl<C: 'static> Hardware<C> {
         installed: Result<(), bootstrap::Error>,
         prepared: &firmware::Prepared<'_>,
         address: Option<Mac>,
+        chip: crate::wifi::mediatek::identity::Chip,
     ) -> Result<BroughtUp<C>, Failed<C>> {
         let steps: Result<_, AttachError> = async {
             installed?;
