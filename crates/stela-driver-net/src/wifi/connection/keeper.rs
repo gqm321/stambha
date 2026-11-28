@@ -1143,6 +1143,17 @@ impl<R: Radio> Keeper<R> {
         let signal = |bss: &Bss| bss.signal_dbm.unwrap_or(i8::MIN);
         let six = self.link.channels(Band::Ghz6);
         let observed = self.link.bss();
+        let summary = {
+            let on = |band: Band| observed.iter().filter(|(_, bss)| bss.channel.band == band).count();
+            format!(
+                "{}: scan saw {} BSS ({} on 2.4 GHz, {} on 5 GHz, {} on 6 GHz)",
+                R::NAME,
+                observed.len(),
+                on(Band::Ghz2),
+                on(Band::Ghz5),
+                on(Band::Ghz6)
+            )
+        };
         for &(handle, bss) in &observed {
             let Some(index) = self
                 .candidates
@@ -1200,6 +1211,7 @@ impl<R: Radio> Keeper<R> {
         }
         self.directed = best.is_none() && refusal.is_none();
         let Some((index, handle, bss, security)) = best else {
+            self.fail(summary);
             let preferred = String::from_utf8_lossy(&self.candidates[0].0.ssid).into_owned();
             let others = self.candidates.len() - 1;
             if refusal.is_none() {
@@ -1226,6 +1238,7 @@ impl<R: Radio> Keeper<R> {
         };
         let bss = bss.clone();
         drop(observed);
+        self.fail(summary);
         // The rest of the attempt (SAE, association, the handshake) is the
         // chosen network's.
         self.network = self.candidates[index].0.clone();
@@ -2134,7 +2147,26 @@ impl<R: Radio> Link for Keeper<R> {
         }
     }
     fn diagnostic(&mut self) -> Option<String> {
-        self.link.diagnostic()
+        let state = match &self.state {
+            State::Waiting { .. } => "waiting",
+            State::Scanning(_) => "scanning",
+            State::Authenticating(_) => "authenticating",
+            State::Joining(_) => "joining",
+            State::Handshake { .. } => "handshake",
+            State::Connected { .. } => "connected",
+            State::Open => "open",
+            State::Leaving { .. } => "leaving",
+        };
+        let keeper = format!(
+            "{} keeper {state}, radio {:?}, {} failed attempts",
+            R::NAME,
+            self.link.stage(),
+            self.failures
+        );
+        Some(match self.link.diagnostic() {
+            Some(link) => format!("{keeper}; {link}"),
+            None => keeper,
+        })
     }
     fn slowest_step(&mut self) -> Option<(&'static str, u64)> {
         self.slowest.take()
