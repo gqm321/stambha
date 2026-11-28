@@ -142,8 +142,7 @@ impl AssociationContext {
             .request
             .modern()
             .ok_or(Error::Unsupported("missing modern selection"))?;
-        let flags = u32::from(beacon.kind != Kind::Beacon)
-            | u32::from(!beacon.answers_for(join.bssid)) << 1
+        let flags = u32::from(!beacon.answers_for(join.bssid)) << 1
             | u32::from(beacon.channel != join.channel) << 2
             | u32::from(beacon.beacon_interval == 0) << 3
             | u32::from(response.aid == 0) << 4
@@ -186,9 +185,14 @@ impl AssociationContext {
                 tim = Some((b[0], b[1]));
             }
         }
-        let (dtim_count, dtim_period) = profile
-            .or(tim)
-            .ok_or(Error::Unsupported("actual beacon DTIM required"))?;
+        let (dtim_count, dtim_period) = match profile.or(tim) {
+            Some(timing) => timing,
+            // A probe response carries no TIM. mac80211 associates without
+            // the DTIM period then and learns it from the first beacon;
+            // waking at every beacon never sleeps through buffered frames.
+            None if beacon.kind == Kind::ProbeResponse => (0, 1),
+            None => return Err(Error::Unsupported("actual beacon DTIM required")),
+        };
         if dtim_period == 0 || dtim_count >= dtim_period {
             return Err(Error::Unsupported("beacon TIM/DTIM"));
         }
