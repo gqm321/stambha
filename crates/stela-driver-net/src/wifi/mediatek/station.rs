@@ -126,7 +126,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> Link for Mt7925<
             client::last_removal(),
             client::last_removal_code(),
             crate::wifi::station::wire::last_mismatch()
-        ))
+        ) + "; " + &crate::wifi::mediatek::ring::data::diag::summary())
     }
     fn transmit(&mut self, frame: &[u8]) -> Result<(), LinkError> {
         self.link.transmit(frame)

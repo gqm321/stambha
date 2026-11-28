@@ -118,6 +118,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
             // dropped and goes on with the next; a split A-MSDU it belonged
             // to cannot complete.
             if f.drop {
+                crate::wifi::mediatek::ring::data::diag::dropped();
                 s.receive_groups.discard(queue);
                 continue;
             }
@@ -125,6 +126,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
                 .bytes
                 .get(..4)
                 .map(|b| u32::from_le_bytes(b.try_into().unwrap()) >> 27);
+            crate::wifi::mediatek::ring::data::diag::rx_kind(kind);
             if kind == Some(6) {
                 let q = s.controller.state_mut().data_tx.as_mut().unwrap();
                 let epoch = q.epoch();
@@ -133,6 +135,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
                 continue;
             }
             if kind == Some(0) {
+                crate::wifi::mediatek::ring::data::diag::txs();
                 if let Some(p) = s.profile {
                     let reports = s
                         .txs

@@ -17,6 +17,80 @@ const MAX_COUNT: usize = 2048;
 const MAX_SEGMENT: usize = 4095;
 static NEXT_EPOCH: crate::wifi::Identities = crate::wifi::Identities::new();
 
+/// Process-wide TX and RX-kind evidence for the link's diagnostic line.
+pub mod diag {
+    use alloc::string::String;
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    static SUBMITTED: AtomicU32 = AtomicU32::new(0);
+    static LAST_FRAME: AtomicU32 = AtomicU32::new(0);
+    static FIRST_TXD: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+    static FREES: AtomicU32 = AtomicU32::new(0);
+    static FREE_DROPS: AtomicU32 = AtomicU32::new(0);
+    static FREE_LAST: AtomicU32 = AtomicU32::new(0);
+    static FREE_IGNORED: AtomicU32 = AtomicU32::new(0);
+    static TXS: AtomicU32 = AtomicU32::new(0);
+    static DROPPED: AtomicU32 = AtomicU32::new(0);
+    static KINDS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+
+    pub(crate) fn submitted(txd: &[u8], frame: &[u8]) {
+        if SUBMITTED.fetch_add(1, Relaxed) == 0 {
+            for (slot, chunk) in FIRST_TXD.iter().zip(txd.chunks_exact(4)) {
+                slot.store(u32::from_le_bytes(chunk.try_into().unwrap()), Relaxed);
+            }
+        }
+        LAST_FRAME.store(u32::from(frame.first().copied().unwrap_or(0)), Relaxed);
+    }
+    pub(crate) fn freed(accounting: Option<super::tx_free::Accounting>) {
+        FREES.fetch_add(1, Relaxed);
+        if let Some(a) = accounting {
+            if a.status != 0 {
+                FREE_DROPS.fetch_add(1, Relaxed);
+            }
+            FREE_LAST.store(u32::from(a.attempts) | (u32::from(a.status) << 16), Relaxed);
+        }
+    }
+    pub(crate) fn free_ignored() {
+        FREE_IGNORED.fetch_add(1, Relaxed);
+    }
+    pub(crate) fn txs() {
+        TXS.fetch_add(1, Relaxed);
+    }
+    pub(crate) fn dropped() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
+    pub(crate) fn rx_kind(kind: Option<u32>) {
+        if let Some(k) = kind {
+            KINDS[(k & 31) as usize].fetch_add(1, Relaxed);
+        }
+    }
+    pub fn summary() -> String {
+        let mut kinds = String::new();
+        for (k, n) in KINDS.iter().enumerate() {
+            let n = n.load(Relaxed);
+            if n != 0 {
+                kinds += &alloc::format!(" {k}:{n}");
+            }
+        }
+        let txd: alloc::vec::Vec<u32> = FIRST_TXD.iter().map(|w| w.load(Relaxed)).collect();
+        let last = FREE_LAST.load(Relaxed);
+        alloc::format!(
+            "tx submitted {} (last fc byte 0x{:02x}), first txd {:08x?}, tx-free {} (drops {}, ignored {}, last attempts {} status {}), txs {}, rx dropped {}, rx kinds{}",
+            SUBMITTED.load(Relaxed),
+            LAST_FRAME.load(Relaxed),
+            txd,
+            FREES.load(Relaxed),
+            FREE_DROPS.load(Relaxed),
+            FREE_IGNORED.load(Relaxed),
+            last & 0xffff,
+            last >> 16,
+            TXS.load(Relaxed),
+            DROPPED.load(Relaxed),
+            kinds
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Ring(super::Error),
@@ -270,6 +344,7 @@ impl<Q: QueueIo, C: 'static> DataRing<Q, C> {
             return Err(Error::InvalidFrame);
         }
         let txd = txwi::encode_mpdu(config, bytes)?;
+        diag::submitted(&txd, bytes);
         if self.queued + 1 >= self.slots.len() - 1 || self.outstanding == TOKENS {
             return Err(Error::Full);
         }
@@ -440,6 +515,7 @@ impl<Q: QueueIo, C: 'static> DataRing<Q, C> {
         // skips a token mt76_token_release does not hold; neither stops the
         // queue. The token is the authority, whatever station it names.
         let Ok(notification) = tx_free::parse(self.chip, bytes) else {
+            diag::free_ignored();
             self.ignored_frees = self.ignored_frees.saturating_add(1);
             return Ok(0);
         };
@@ -469,9 +545,11 @@ impl<Q: QueueIo, C: 'static> DataRing<Q, C> {
                         .and_then(Option::as_mut)
                         .filter(|packet| packet.free.is_none())
                     else {
+                        diag::free_ignored();
                         self.ignored_frees = self.ignored_frees.saturating_add(1);
                         continue;
                     };
+                    diag::freed(local.or(accounting));
                     packet.free = Some(FreeEvidence {
                         header: notification.header,
                         wcid,
