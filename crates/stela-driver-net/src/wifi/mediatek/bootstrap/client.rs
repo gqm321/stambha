@@ -141,6 +141,41 @@ enum Unencrypted {
     /// An unprotected departure before the handshake's keys.
     Depart,
 }
+/// Why the station last removed an association, as `note_removal` coded it,
+/// for the link's diagnostic line: the join's outcome is otherwise dropped.
+static LAST_REMOVAL: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn note_removal(failure: Option<station::Failure>) {
+    let code = match failure {
+        None => 1,
+        Some(station::Failure::PeerRejected(status)) => 0x1_0000 | u32::from(status),
+        Some(station::Failure::PeerDeparture(reason)) => 0x2_0000 | u32::from(reason),
+        Some(station::Failure::Timeout) => 0x3_0000,
+        Some(station::Failure::Transmit) => 0x4_0000,
+        Some(station::Failure::MultiLink) => 0x5_0000,
+    };
+    LAST_REMOVAL.store(code, core::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn last_removal() -> &'static str {
+    match LAST_REMOVAL.load(core::sync::atomic::Ordering::Relaxed) {
+        0 => "none yet",
+        1 => "removed with no failure",
+        code => match code >> 16 {
+            1 => "the AP rejected the join",
+            2 => "the AP departed",
+            3 => "timed out",
+            4 => "a frame could not be transmitted",
+            _ => "the multi-link setup broke",
+        },
+    }
+}
+
+/// The status or reason code of the last removal, 0 when it had none.
+pub fn last_removal_code() -> u16 {
+    (LAST_REMOVAL.load(core::sync::atomic::Ordering::Relaxed) & 0xffff) as u16
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     Idle,
@@ -622,6 +657,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
                 s.phase = Phase::Associated;
             }
             Action::Remove { ticket, failure } => {
+                note_removal(failure);
                 Self::authentication_ended(s, failure);
                 Self::remove(s, ticket)?;
             }

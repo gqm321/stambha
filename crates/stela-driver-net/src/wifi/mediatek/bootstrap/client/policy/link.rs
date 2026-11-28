@@ -109,6 +109,8 @@ struct State<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> {
     /// Receive frames refused and dropped, as mac80211 counts what
     /// `ieee80211_rx_handlers` drops.
     rejected_frames: u64,
+    /// The latest errors that refused a receive frame, newest last.
+    refused: alloc::vec::Vec<alloc::string::String>,
     /// The function raises a vector the caller has routed.
     vector: bool,
     /// The device may raise it now.
@@ -180,6 +182,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> ManagedLink<I, Q
                 released: None,
                 epoch: None,
                 rejected_frames: 0,
+                refused: alloc::vec::Vec::new(),
                 vector: false,
                 armed: false,
             })),
@@ -467,7 +470,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> ManagedLink<I, Q
                 // another key or BSS, a malformed or unexpected frame) and
                 // the link goes on; the frames before it were kept.
                 Err(PolicyError::Client(
-                    Error::WrongProfile
+                    refused @ (Error::WrongProfile
                     | Error::Rx(_)
                     | Error::Frame(_)
                     | Error::Data(_)
@@ -487,8 +490,14 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> ManagedLink<I, Q
                         | scan::Error::WrongPeer
                         | scan::Error::Integrity,
                     )
-                    | Error::Key(key::Error::Bip(key::bip::Error::Authentication(_))),
-                )) => s.rejected_frames = s.rejected_frames.saturating_add(1),
+                    | Error::Key(key::Error::Bip(key::bip::Error::Authentication(_)))),
+                )) => {
+                    s.rejected_frames = s.rejected_frames.saturating_add(1);
+                    if s.refused.len() == 6 {
+                        s.refused.remove(0);
+                    }
+                    s.refused.push(format!("{refused:?}"));
+                }
                 Err(error) => failure = Some(error),
             }
         }
@@ -713,6 +722,10 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> ManagedLink<I, Q
     /// The receive frames refused and dropped so far.
     pub fn rejected_frames(&self) -> u64 {
         self.state().rejected_frames
+    }
+    /// What refused the latest of them.
+    pub fn refused_errors(&self) -> &[alloc::string::String] {
+        &self.state().refused
     }
     pub fn begin_scan(
         &mut self,

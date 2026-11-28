@@ -88,6 +88,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
         }
         let a = s.station.disconnect().map_err(Error::Station)?;
         if let Action::Remove { ticket, failure } = a {
+            super::note_removal(failure);
             Self::authentication_ended(s, failure);
             Self::remove(s, ticket)
         } else {

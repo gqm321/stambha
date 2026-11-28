@@ -119,9 +119,12 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> Link for Mt7925<
     }
     fn diagnostic(&mut self) -> Option<String> {
         Some(format!(
-            "link phase {:?}, {} frames refused",
+            "link phase {:?}, {} frames refused (latest {:?}), last removal: {} {}",
             self.link.phase(),
-            self.link.rejected_frames()
+            self.link.rejected_frames(),
+            self.link.refused_errors(),
+            client::last_removal(),
+            client::last_removal_code()
         ))
     }
     fn transmit(&mut self, frame: &[u8]) -> Result<(), LinkError> {
