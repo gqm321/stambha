@@ -32,7 +32,7 @@ pub mod diag {
     use alloc::string::String;
     use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
-    const KEPT: usize = 8;
+    const KEPT: usize = 16;
     static SENT: AtomicU32 = AtomicU32::new(0);
     static RING: [AtomicU32; KEPT * 4] = [const { AtomicU32::new(0) }; KEPT * 4];
     static DUMP_SEEN: AtomicU32 = AtomicU32::new(0);
@@ -46,8 +46,10 @@ pub mod diag {
     pub(super) fn command(bytes: &[u8]) {
         let n = SENT.fetch_add(1, Relaxed) as usize;
         let slot = (n % KEPT) * 4;
-        for i in 0..4 {
-            RING[slot + i].store(word(bytes, 32 + 4 * i), Relaxed);
+        // The UNI/CE header's length, command and sequence words, then the
+        // first eight bytes of the body (a BSS_INFO request's first TLV tag).
+        for (i, at) in [32, 36, 48, 52].into_iter().enumerate() {
+            RING[slot + i].store(word(bytes, at), Relaxed);
         }
     }
     pub(super) fn coredump(bytes: &[u8]) {
