@@ -219,6 +219,16 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
                     && event.payload.len() >= length
                     && event.payload[0] == s.profile.unwrap().interface.bss_index
                 {
+                    // mt7921_mcu_connection_loss_iter acts on the event only
+                    // while the beacon filter is on; connac2 runs without it
+                    // here, and the MT7922 reports a loss on an association
+                    // whose beacons still arrive.
+                    if chip != Chip::Mt7925 {
+                        events.push(Event::Unsupported(
+                            "firmware beacon loss event ignored: beacon filter off",
+                        ));
+                        continue;
+                    }
                     let action = s.station.disconnect().map_err(Error::Station)?;
                     Self::action_guarded(s, action, now, source, policy, guard.as_deref_mut())?;
                     events.push(Event::ConnectionLost(f));
