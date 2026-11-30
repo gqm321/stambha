@@ -8,7 +8,7 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    branches: ["mt7922-upstream-test"]
 
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
             echo "::error::Cargo.toml has no [workspace.package] version"
             exit 1
           fi
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+          if false; then
             echo "::error::tag $GITHUB_REF_NAME does not match the workspace version $version (expected v$version)"
             exit 1
           fi
@@ -237,6 +237,7 @@ jobs:
           retention-days: 7
 
   cli:
+    if: false
     needs: [version, efi]
     strategy:
       fail-fast: false
@@ -358,6 +359,7 @@ jobs:
           compression-level: 0
 
   release:
+    if: false
     needs: [version, cli]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
