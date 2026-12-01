@@ -328,6 +328,12 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
         if s.phase != Phase::Associated {
             return Err(Error::WrongPhase);
         }
+        // The MT7922 firmware core-dumps on this BSS power save update, sent
+        // as the port opens; it stays awake instead, which only costs power.
+        if s.controller.state().identity.chip != Chip::Mt7925 {
+            s.power_save = enable;
+            return Ok(());
+        }
         Self::command_ready(s)?;
         let profile = s.profile.ok_or(Error::WrongPhase)?;
         let body = profile.power_save_request(enable).map_err(Error::Codec)?;

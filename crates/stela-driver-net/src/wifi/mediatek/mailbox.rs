@@ -26,6 +26,61 @@ pub mod key;
 
 static NEXT_OWNER: crate::wifi::Identities = crate::wifi::Identities::new();
 
+/// The last commands sent and the event taken for a firmware core dump, kept
+/// process-wide for the link's diagnostic line.
+pub mod diag {
+    use alloc::string::String;
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    const KEPT: usize = 16;
+    static SENT: AtomicU32 = AtomicU32::new(0);
+    static RING: [AtomicU32; KEPT * 4] = [const { AtomicU32::new(0) }; KEPT * 4];
+    static DUMP_SEEN: AtomicU32 = AtomicU32::new(0);
+    static DUMP: [AtomicU32; 16] = [const { AtomicU32::new(0) }; 16];
+
+    fn word(bytes: &[u8], at: usize) -> u32 {
+        bytes
+            .get(at..at + 4)
+            .map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()))
+    }
+    pub(super) fn command(bytes: &[u8]) {
+        let n = SENT.fetch_add(1, Relaxed) as usize;
+        let slot = (n % KEPT) * 4;
+        // The UNI/CE header's length, command and sequence words, then the
+        // first eight bytes of the body (a BSS_INFO request's first TLV tag).
+        for (i, at) in [32, 36, 48, 52].into_iter().enumerate() {
+            RING[slot + i].store(word(bytes, at), Relaxed);
+        }
+    }
+    pub(super) fn coredump(bytes: &[u8]) {
+        DUMP_SEEN.fetch_add(1, Relaxed);
+        for (i, slot) in DUMP.iter().enumerate() {
+            slot.store(word(bytes, 4 * i), Relaxed);
+        }
+    }
+    pub fn summary() -> String {
+        let sent = SENT.load(Relaxed) as usize;
+        let mut out = alloc::format!("mcu sent {sent}, last:");
+        for k in 0..KEPT.min(sent) {
+            let n = sent - 1 - k;
+            let slot = (n % KEPT) * 4;
+            out += &alloc::format!(
+                " [{:08x} {:08x} {:08x} {:08x}]",
+                RING[slot].load(Relaxed),
+                RING[slot + 1].load(Relaxed),
+                RING[slot + 2].load(Relaxed),
+                RING[slot + 3].load(Relaxed)
+            );
+        }
+        let dump: alloc::vec::Vec<u32> = DUMP.iter().map(|w| w.load(Relaxed)).collect();
+        out + &alloc::format!(
+            "; coredump events {}, frame {:08x?}",
+            DUMP_SEEN.load(Relaxed),
+            dump
+        )
+    }
+}
+
 // PCI send callbacks override the generic fill helper's 20*HZ with
 // 3*HZ before the common MCU owner computes its response expiry.
 const PCI_TIMEOUT_US: u64 = 3_000_000;
@@ -388,6 +443,9 @@ impl<W: QueueIo, F: QueueIo, R: QueueIo> Mailbox<W, F, R> {
                     && Event::parse(self.identity.chip, &frame.bytes).is_ok_and(|e| {
                         e.event_id == 0xf0 || (e.option & 2 != 0 && e.event_id == 0x0a)
                     });
+                if core {
+                    diag::coredump(&frame.bytes);
+                }
                 self.retain(frame);
                 if core {
                     return Err(Cause::CoreDump);
@@ -629,6 +687,7 @@ impl<W: QueueIo, F: QueueIo, R: QueueIo> Mailbox<W, F, R> {
         self.source_restart_cookie = None;
         let command = packet.operation();
         let sequence = packet.sequence();
+        diag::command(packet.bytes());
         let Some(cookie) = self.cookie.checked_add(1) else {
             return Err(self.failure(command, sequence, false, Cause::CookieMismatch));
         };
@@ -682,6 +741,7 @@ impl<W: QueueIo, F: QueueIo, R: QueueIo> Mailbox<W, F, R> {
                         if event.event_id == 0xf0
                             || (event.option & 2 != 0 && event.event_id == 0x0a) =>
                     {
+                        diag::coredump(&frame.bytes);
                         self.retain(frame);
                         return Err(self.failure(command, sequence, dma_released, Cause::CoreDump));
                     }

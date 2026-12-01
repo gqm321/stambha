@@ -18,7 +18,7 @@ use super::{
         self, LoadError, Requests,
         clc::{Environment as ClcEnvironment, Inputs as ClcInputs},
     },
-    identity::PciIdentity,
+    identity::{Chip, PciIdentity},
     mcu::device::Context,
     registers::MmioBar,
     ring::MmioQueue,
@@ -241,6 +241,7 @@ impl<C: 'static> Hardware<C> {
             )
         }
         .await?;
+        let chip = identity.chip;
         // Both images load before the controller claims the function.
         let prepared = Requests::new(&identity)
             .load(self.firmware)
@@ -267,7 +268,7 @@ impl<C: 'static> Hardware<C> {
             self.release_failed();
         }
         match self
-            .program(controller, installed, &prepared, address)
+            .program(controller, installed, &prepared, address, chip)
             .await
         {
             Ok(up) => Ok(up),
@@ -290,6 +291,7 @@ impl<C: 'static> Hardware<C> {
         installed: Result<(), bootstrap::Error>,
         prepared: &firmware::Prepared<'_>,
         address: Option<Mac>,
+        chip: Chip,
     ) -> Result<BroughtUp<C>, Failed<C>> {
         let steps: Result<_, AttachError> = async {
             installed?;
@@ -342,10 +344,13 @@ impl<C: 'static> Hardware<C> {
             };
             // `mt7925_add_interface`'s first interface: BSS, OMAC and WMM 0,
             // no band yet, and the broadcast WCID `MT792x_WTBL_RESERVED - 0`.
+            // The MT7921/22 firmware has no "no band yet": its interface sits
+            // on band 0, and `0xff` leaves the OMAC address unbound, so
+            // unicast frames to the station never arrive.
             let context = Context {
                 bss_index: 0,
                 omac_index: 0,
-                band_index: 0xff,
+                band_index: if chip == Chip::Mt7925 { 0xff } else { 0 },
                 wmm_index: 0,
                 link_index: 0,
                 broadcast_wcid: 19,
