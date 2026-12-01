@@ -43,7 +43,11 @@ impl From<PolicyError> for LinkControlError {
 }
 impl core::fmt::Display for LinkControlError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "MT7925 managed link: {self:?}")
+        write!(
+            f,
+            "MT7925 managed link: {self:?}; {}",
+            crate::wifi::mediatek::mailbox::diag::summary()
+        )
     }
 }
 impl core::error::Error for LinkControlError {}
@@ -473,6 +477,20 @@ impl<I: BarIo, Q: QueueIo, C: 'static, S: PageSource + 'static> ManagedLink<I, Q
                     | Error::Data(_)
                     | Error::Aggregate(_)
                     | Error::IncompleteParent
+                    | Error::Station(
+                        station::Error::Wire(_)
+                        | station::Error::WrongChannel
+                        | station::Error::Unsupported(_),
+                    )
+                    // A scan hears frames that are not beacons or probe
+                    // responses for it, other stations' replies and
+                    // neighbouring channels: cfg80211 ignores each.
+                    | Error::Scan(
+                        scan::Error::Unsupported(_)
+                        | scan::Error::WrongChannel
+                        | scan::Error::WrongPeer
+                        | scan::Error::Integrity,
+                    )
                     | Error::Key(key::Error::Bip(key::bip::Error::Authentication(_))),
                 )) => s.rejected_frames = s.rejected_frames.saturating_add(1),
                 Err(error) => failure = Some(error),
