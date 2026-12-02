@@ -221,6 +221,15 @@ impl RootLink {
         Some(self.state(state))
     }
 
+    /// The adapter's next one-time diagnostic (`Link::take_diagnostic`)
+    /// for a service turn, as [`Self::transmit_now`].
+    fn take_diagnostic_now(&mut self) -> Option<Option<String>> {
+        // SAFETY: as in `carrier`.
+        let _root = unsafe { RestoreRoot::try_enter(self.root) }?;
+        let notice = self.device.take_diagnostic();
+        Some(self.state(notice))
+    }
+
     /// The Wi-Fi link's join outcome (`Link::take_join`) for a service
     /// turn, as [`Self::transmit_now`].
     fn join_now(&mut self) -> Option<Option<stela_drivers::net::Join>> {
@@ -1055,6 +1064,11 @@ impl GuestNetwork {
                 let line = stela_boot_core::wifi_prompt::Record::Wired.line();
                 output::arguments(format_args!("{line}"));
             }
+        }
+        while let Some(Some(notice)) = self.link.take_diagnostic_now() {
+            output::arguments(format_args!(
+                "GUEST NETWORK host adapter notice: {notice}\n"
+            ));
         }
         // What a Wi-Fi join came to, for the next boot's menu.
         if let Some(Some(join)) = self.link.join_now()
