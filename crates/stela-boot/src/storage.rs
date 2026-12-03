@@ -234,15 +234,18 @@ fn root_bridges() -> Vec<(u16, core::ops::RangeInclusive<u8>)> {
 /// functions.
 const CENSUS_LINES: usize = 256;
 
-/// MediaTek PCI vendor ID and MT7925 device IDs (`mt7925e_device_table`).
+/// MediaTek PCI vendor ID and the device IDs whose driver needs the larger
+/// pool: the MT7925 (`mt7925e_device_table`) and the MT7922 (`14c3:7922`),
+/// which share the MediaTek driver's ring and buffer sizes.
 const MEDIATEK: u16 = 0x14c3;
-const MT7925_DEVICES: [u16; 2] = [0x7925, 0x0717];
+const MT7925_DEVICES: [u16; 3] = [0x7925, 0x0717, 0x7922];
 
-/// Whether the firmware PCI census saw an MT7925 Wi-Fi controller, which
-/// needs a larger 32-bit passthrough DMA pool below 4 GiB.
+/// Whether the firmware PCI census saw an MT7925 or MT7922 Wi-Fi controller,
+/// which needs a larger 32-bit passthrough DMA pool below 4 GiB.
 static MT7925_PRESENT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
-/// Whether the PCI census observed an MT7925 (`14c3:7925` or `14c3:0717`).
+/// Whether the PCI census observed an MT7925 (`14c3:7925` or `14c3:0717`)
+/// or an MT7922 (`14c3:7922`).
 pub(crate) fn mt7925_present() -> bool {
     MT7925_PRESENT.load(core::sync::atomic::Ordering::Relaxed)
 }

@@ -63,10 +63,11 @@ static LOW_DMA_END: AtomicU64 = AtomicU64::new(0);
 const LOW_DMA_PAGES: [usize; 3] = [4096, 2048, 1024];
 
 /// Larger low DMA pool requested only when the PCI census sees an MT7925
-/// (`14c3:7925` / `14c3:0717`): it installs 256 WM TX, 128 FWDL TX, 512
-/// event RX and 1536 data RX buffers as individual 4 KiB page-aligned
-/// allocations (~20 MiB in the heap before in-flight TX buffers and bring-up
-/// retries, exceeding 16 MiB), stepping down on tighter firmware maps.
+/// (`14c3:7925` / `14c3:0717`) or an MT7922 (`14c3:7922`): it installs 256
+/// WM TX, 128 FWDL TX, 512 event RX and 1536 data RX buffers as individual
+/// 4 KiB page-aligned allocations (~20 MiB in the heap before in-flight TX
+/// buffers and bring-up retries, exceeding 16 MiB), stepping down on tighter
+/// firmware maps.
 const MT7925_LOW_DMA_PAGES: [usize; 5] = [16384, 8192, 4096, 2048, 1024];
 
 /// Reserve the low DMA pool from the firmware, below 4 GiB, before boot
