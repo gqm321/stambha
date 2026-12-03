@@ -362,7 +362,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
                             }
                             // Source filter transport precedes the final awake update;
                             // preserve its one-way/raw fact rather than inventing ACK.
-                            if index + 1 == m.commands.len() {
+                            if !connac2 && index + 1 == m.commands.len() {
                                 let fact = roc
                                     .controller
                                     .state_mut()
@@ -488,6 +488,7 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
             wire = wire.with_link(Self::mld_link(affiliation, p));
         }
         let codec = Self::codec(s);
+        let connac2 = s.controller.state().identity.chip != Chip::Mt7925;
         let bss = codec.bss(p, Some(&wire), true).map_err(Error::Codec)?;
         let bss_commands = bss.len();
         let mut commands = Vec::new();
@@ -522,11 +523,16 @@ impl<I: BarIo, Q: QueueIo, C: 'static> Client<I, Q, C> {
                 wire.puncture_request(p).map_err(Error::Codec)?,
             ));
         }
-        commands.push(codec.beacon_filter(p).map_err(Error::Codec)?);
-        commands.push(wire::Outgoing::Uni(
-            Command::BssInfo,
-            p.awake().map_err(Error::Codec)?,
-        ));
+        // The MT7922 firmware core-dumps on the beacon filter that follows
+        // the association; the filter, like the awake state, only saves
+        // power, so connac2 goes without them.
+        if !connac2 {
+            commands.push(codec.beacon_filter(p).map_err(Error::Codec)?);
+            commands.push(wire::Outgoing::Uni(
+                Command::BssInfo,
+                p.awake().map_err(Error::Codec)?,
+            ));
+        }
         Self::prepare_links(s, links, p, &wire)?;
         s.profile = Some(p);
         let filter = codec.filter(p, true).map_err(Error::Codec)?;
