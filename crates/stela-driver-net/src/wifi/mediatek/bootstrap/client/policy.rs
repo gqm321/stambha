@@ -869,6 +869,25 @@ impl<I: BarIo, Q: QueueIo, C: 'static> ManagedClient<I, Q, C> {
         if !self.revoked {
             for event in &events {
                 if let Event::Bss(bss) = event {
+                    // A probe response carries no TIM, so a beacon that is
+                    // still fresh stays the record the join takes its DTIM
+                    // period from.
+                    if bss.kind == scan::result::Kind::ProbeResponse
+                        && let Some(held) = self.observed.iter_mut().find(|b| {
+                            b.bss.kind == scan::result::Kind::Beacon
+                                && b.bss.bssid == bss.bssid
+                                && b.bss.channel == bss.channel
+                                && now
+                                    .checked_sub(b.seen)
+                                    .is_some_and(|age| age <= BSS_EXPIRE_US)
+                        })
+                    {
+                        if held.bss.hides_ssid() && !bss.hides_ssid() {
+                            held.bss.ssid.clone_from(&bss.ssid);
+                        }
+                        held.seen = now;
+                        continue;
+                    }
                     let name = self
                         .observed
                         .iter()
